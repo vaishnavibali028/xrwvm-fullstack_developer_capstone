@@ -1,147 +1,200 @@
 
-# Uncomment the required imports before adding the code
-
-# from django.shortcuts import render
-# from django.http import HttpResponseRedirect, HttpResponse
-# from django.shortcuts import get_object_or_404, render, redirect
-# from django.contrib import messages
-# from datetime import datetime
-
 from django.contrib.auth.models import User
-from django.contrib.auth import logout
+from django.contrib.auth import logout, login, authenticate
 from django.http import JsonResponse
-from django.contrib.auth import login, authenticate
+from django.views.decorators.csrf import csrf_exempt
+
 import logging
 import json
-from django.views.decorators.csrf import csrf_exempt
+
 from .populate import initiate
 from .models import CarMake, CarModel
 from .restapis import get_request, analyze_review_sentiments, post_review
 
 
-# Get an instance of a logger
 logger = logging.getLogger(__name__)
 
 
-# Create your views here.
-
-# Create a `login_request` view to handle sign in request
+# Login user
 @csrf_exempt
 def login_user(request):
-    # Get username and password from request.POST dictionary
-    data = json.loads(request.body)
-    username = data['userName']
-    password = data['password']
-    # Try to check if provide credential can be authenticated
-    user = authenticate(username=username, password=password)
-    data = {"userName": username}
-    if user is not None:
-        # If user is valid, call login method to login current user
-        login(request, user)
-        data = {"userName": username, "status": "Authenticated"}
-    return JsonResponse(data)
+    if request.method != "POST":
+        return JsonResponse({"message": "POST required"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        username = data.get("userName")
+        password = data.get("password")
+
+        user = authenticate(username=username, password=password)
+
+        if user is not None:
+            login(request, user)
+            request.session.save()
+
+            return JsonResponse({
+                "userName": username,
+                "status": "Authenticated"
+            })
+
+        return JsonResponse({
+            "userName": username,
+            "status": "Invalid credentials"
+        }, status=401)
+
+    except Exception as e:
+        logger.exception("Login error")
+        return JsonResponse({"message": "Login failed"}, status=400)
 
 
-# Create a `logout_request` view to handle sign out request
+# Logout user
+@csrf_exempt
 def logout_request(request):
     logout(request)
-    data = {"userName": ""}
-    return JsonResponse(data)
+    return JsonResponse({"userName": ""})
 
 
-# Create a `registration` view to handle sign up request
+# Register user
 @csrf_exempt
 def registration(request):
-    data = json.loads(request.body)
-    username = data['userName']
-    password = data['password']
-    first_name = data['firstName']
-    last_name = data['lastName']
-    email = data['email']
-    username_exist = False
-    try:
-        User.objects.get(username=username)
-        username_exist = True
-    except Exception:
-        logger.debug("{} is new user".format(username))
+    if request.method != "POST":
+        return JsonResponse({"message": "POST required"}, status=405)
 
-    if not username_exist:
+    try:
+        data = json.loads(request.body)
+
+        username = data.get("userName")
+        password = data.get("password")
+        first_name = data.get("firstName")
+        last_name = data.get("lastName")
+        email = data.get("email")
+
+        if User.objects.filter(username=username).exists():
+            return JsonResponse({
+                "userName": username,
+                "error": "Already Registered"
+            }, status=400)
+
         user = User.objects.create_user(
             username=username,
             first_name=first_name,
             last_name=last_name,
             password=password,
-            email=email,
+            email=email
         )
+
         login(request, user)
-        data = {"userName": username, "status": "Authenticated"}
-        return JsonResponse(data)
-    else:
-        data = {"userName": username, "error": "Already Registered"}
-        return JsonResponse(data)
+        request.session.save()
+
+        return JsonResponse({
+            "userName": username,
+            "status": "Authenticated"
+        })
+
+    except Exception:
+        logger.exception("Registration error")
+        return JsonResponse({"message": "Registration failed"}, status=400)
 
 
-# Get the list of cars (fills the database the first time)
+# Get cars
 def get_cars(request):
-    count = CarMake.objects.filter().count()
+    count = CarMake.objects.count()
+
     if count == 0:
         initiate()
+
     car_models = CarModel.objects.select_related('car_make')
+
     cars = []
     for car_model in car_models:
         cars.append({
             "CarModel": car_model.name,
-            "CarMake": car_model.car_make.name,
+            "CarMake": car_model.car_make.name
         })
+
     return JsonResponse({"CarModels": cars})
 
 
-# Get all dealers, or dealers in one state
+# Get dealerships
 def get_dealerships(request, state="All"):
     if state == "All":
         endpoint = "/fetchDealers"
     else:
         endpoint = "/fetchDealers/" + state
+
     dealerships = get_request(endpoint)
-    return JsonResponse({"status": 200, "dealers": dealerships})
+
+    return JsonResponse({
+        "status": 200,
+        "dealers": dealerships
+    })
 
 
-# Get reviews of one dealer, with sentiment
+# Get dealer reviews
 def get_dealer_reviews(request, dealer_id):
     if dealer_id:
         endpoint = "/fetchReviews/dealer/" + str(dealer_id)
         reviews = get_request(endpoint)
+
         for review_detail in reviews:
-            response = analyze_review_sentiments(review_detail['review'])
+            response = analyze_review_sentiments(
+                review_detail['review']
+            )
+
             if response and 'sentiment' in response:
                 review_detail['sentiment'] = response['sentiment']
             else:
                 review_detail['sentiment'] = 'neutral'
-        return JsonResponse({"status": 200, "reviews": reviews})
-    else:
-        return JsonResponse({"status": 400, "message": "Bad Request"})
+
+        return JsonResponse({
+            "status": 200,
+            "reviews": reviews
+        })
+
+    return JsonResponse({
+        "status": 400,
+        "message": "Bad Request"
+    })
 
 
-# Get details of one dealer
+# Get dealer details
 def get_dealer_details(request, dealer_id):
     if dealer_id:
         endpoint = "/fetchDealer/" + str(dealer_id)
         dealership = get_request(endpoint)
-        return JsonResponse({"status": 200, "dealer": dealership})
-    else:
-        return JsonResponse({"status": 400, "message": "Bad Request"})
+
+        return JsonResponse({
+            "status": 200,
+            "dealer": dealership
+        })
+
+    return JsonResponse({
+        "status": 400,
+        "message": "Bad Request"
+    })
 
 
-# Add a review (only for logged-in users)
+# Add review (only authenticated users)
+@csrf_exempt
 def add_review(request):
-    if not request.user.is_anonymous:
+    if request.method != "POST":
+        return JsonResponse({"message": "POST required"}, status=405)
+
+    if request.user.is_anonymous:
+        return JsonResponse({
+            "status": 403,
+            "message": "Unauthorized. Please log in again."
+        }, status=403)
+
+    try:
         data = json.loads(request.body)
-        try:
-            post_review(data)
-            return JsonResponse({"status": 200})
-        except Exception:
-            return JsonResponse(
-                {"status": 401, "message": "Error in posting review"}
-            )
-    else:
-        return JsonResponse({"status": 403, "message": "Unauthorized"})
+        post_review(data)
+
+        return JsonResponse({"status": 200})
+
+    except Exception:
+        logger.exception("Error posting review")
+        return JsonResponse({
+            "status": 500,
+            "message": "Error in posting review"
+        }, status=500)
