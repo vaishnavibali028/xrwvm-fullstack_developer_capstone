@@ -42,7 +42,7 @@ def login_user(request):
             "status": "Invalid credentials"
         }, status=401)
 
-    except Exception as e:
+    except Exception:
         logger.exception("Login error")
         return JsonResponse({"message": "Login failed"}, status=400)
 
