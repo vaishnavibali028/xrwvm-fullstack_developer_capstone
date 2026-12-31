@@ -113,7 +113,7 @@ app.post('/insert_review', async (req, res) => {
 
 async function startServer() {
     try {
-        await mongoose.connect('mongodb://mongo_db:27017/', {
+        await mongoose.connect('mongodb://mongo-db:27017/', {
             dbName: 'dealershipsDB'
         });
 
